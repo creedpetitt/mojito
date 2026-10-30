@@ -6,6 +6,8 @@ These are planned features, not APIs available in the current source. Priorities
 2. **WebSockets.** Connection upgrades and messaging with clear ownership and cancellation.
 3. **GoogleTest coverage.** A maintained automated suite for routing, request/response behavior, middleware, lifecycle, execution models, and HTTP/HTTPS.
 4. **Small built-in middleware collection.** Start with CORS; keep the existing custom middleware API as the foundation.
-5. **Static-directory serving.** URL-prefix-to-directory mapping with defined path handling, MIME behavior, and error responses.
+5. **Further static-file support.** Conditional requests, optional bounded memory serving, byte ranges, or compression can build on the current middleware as needed.
 
-Individual file responses already exist through `Response::file()`. Static-directory serving is a separate feature.
+Individual file responses and basic static-directory middleware exist today.
+See [static files](static-files.md) for the implemented GET/HEAD, index, MIME, and
+path-handling behavior. CORS remains planned.

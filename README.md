@@ -9,7 +9,7 @@ Current features:
 - Custom asynchronous middleware.
 - Per-worker event loops or one shared event loop.
 - Optional HTTPS through OpenSSL, plus background coroutines.
-- Individual file responses through `Response::file()`.
+- Individual file responses and static-directory middleware with GET/HEAD support.
 
 ## A small application
 
@@ -78,6 +78,7 @@ The [build guide](docs/build-system.md) also covers a local checkout, vcpkg-mana
 | [Routing](docs/routing.md) | Methods, matching, synchronous and coroutine handlers |
 | [Request, response, and JSON](docs/request-response.md) | Reading input and constructing output |
 | [Middleware](docs/middleware.md) | Ordering, request state, and short-circuiting |
+| [Static files](docs/static-files.md) | Directory mounts, MIME types, HEAD, and filesystem policy |
 | [HTTPS](docs/https.md) | Optional TLS, certificates, and local testing |
 | [Architecture](docs/architecture.md) | Both execution models, ownership, and request flow |
 | [Examples](examples/README.md) | Runnable projects and commands |
@@ -90,4 +91,4 @@ The core requires C++23 standard-library support, including `std::expected`, and
 
 The API uses asynchronous network I/O. A synchronous handler runs on an I/O worker, so blocking calls still block that worker. `App::stop()` is immediate; it does not drain in-flight requests.
 
-The [roadmap](docs/roadmap.md) includes an async client, WebSockets, GoogleTest coverage, CORS middleware, and static-directory serving. These are not current framework APIs.
+The [roadmap](docs/roadmap.md) includes an async client, WebSockets, GoogleTest coverage, CORS middleware, and further static-file capabilities. Those planned additions are not current framework APIs.

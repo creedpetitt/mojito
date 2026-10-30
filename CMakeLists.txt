@@ -31,9 +31,11 @@ set(moji_SOURCES
     src/router.cpp
     src/server.cpp
     src/listener.cpp
+    src/middleware.cpp
     src/engine_pool.cpp
     src/signal_handler.cpp
     src/url.cpp
+    src/timer.cpp
 )
 
 add_library(moji_core STATIC ${moji_SOURCES})

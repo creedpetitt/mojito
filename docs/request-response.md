@@ -153,6 +153,8 @@ app.get("/manual", [](moji::Response& res) {
 });
 ```
 
-Paths are relative to the process working directory unless absolute. The writer opens the file and uses Beast's file-body response path; an open failure produces 404. This is not a guarantee of kernel zero-copy I/O, automatic MIME detection, or nonblocking filesystem access.
+Paths are relative to the process working directory unless absolute. The writer opens the file and uses Beast's file-body response path. Missing files produce 404, permission failures 403, and other open failures 500. Existing response headers are retained, with a JSON content type for the error body. HEAD sends headers without body bytes. This is not a guarantee of kernel zero-copy I/O, automatic MIME detection, or nonblocking filesystem access.
 
-There is no built-in static-directory middleware or URL-to-directory mapping. That is on the [roadmap](roadmap.md). Use application-controlled file paths rather than passing an unvalidated request path directly to `file()`.
+For URL-to-directory mapping and MIME inference, use the built-in
+[static-file middleware](static-files.md). Keep individual `file()` paths
+application-controlled rather than passing an unvalidated request path directly.

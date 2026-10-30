@@ -74,4 +74,7 @@ State lookup uses the stored C++ type as well as the string key. Request-local s
 
 The same middleware callable may be invoked by multiple connections concurrently in either execution model. Mutable captured state needs synchronization. A connection strand protects operations on that connection, not all calls to your middleware across the application.
 
-There are currently no built-in CORS, rate-limit, authentication, or static-directory middleware factories. They can be written using `app.use()`; a small built-in collection is planned. See [the middleware example](../examples/README.md) and [roadmap](roadmap.md).
+`moji::static_files("/assets", "./public")` creates built-in file-serving middleware;
+see [static files](static-files.md) for mount behavior and filesystem assumptions.
+There are currently no built-in CORS, rate-limit, or authentication middleware
+factories. See [the middleware example](../examples/README.md) and [roadmap](roadmap.md).

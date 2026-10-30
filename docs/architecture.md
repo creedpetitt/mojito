@@ -160,6 +160,12 @@ The router currently performs a linear scan of pre-split registered routes. Midd
 
 The session converts moji's response into a Beast response. For string bodies up to 64 KiB, it collects Beast serializer buffers into the session-owned outgoing string and awaits an Asio write on `stream_`. Files and larger bodies use Beast's normal response-writing path.
 
+`write_response()` selects the private string/file writer without adding another
+coroutine frame. HEAD requests use header-only serialization, including errors.
+Static-file middleware maps a URL mount to an application-controlled file path;
+the existing session writer still owns opening and transferring the file. See
+[static files](static-files.md) for containment rules and filesystem limitations.
+
 This outgoing string is separate from the incoming flat buffer. Its contents are rebuilt for each response; it is not a response cache. Capacity over 128 KiB is released after a buffered write. TLS writes use the SSL stream, not a bypass to the underlying socket.
 
 This design makes some deliberate copies. It is not universally zero-copy, and `file_body` is not by itself a promise of kernel `sendfile` behavior. The [historical investigation](performance-investigation.md) explains the measured reasons for the small-response path.

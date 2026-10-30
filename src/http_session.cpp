@@ -5,7 +5,6 @@
 #include <moji/request.h>
 #include <moji/response.h>
 
-
 #include <boost/asio.hpp>
 #include <boost/beast.hpp>
 #include <boost/system/system_error.hpp>
@@ -128,50 +127,29 @@ boost::asio::awaitable<void> write_error(
     Stream& stream,
     const http::status status,
     const std::string_view message,
-    const unsigned version = 11) {
-        http::response<http::string_body> res{status, version};
-        res.set(http::field::content_type, "text/plain");
-        res.body() = std::string(message);
-        res.prepare_payload();
-        co_await http::async_write(stream, res, net::use_awaitable);
+    const unsigned version = 11,
+    const bool head_only = false) {
+    http::response<http::string_body> res{status, version};
+    res.set(http::field::content_type, "text/plain");
+    res.body() = std::string(message);
+    res.keep_alive(false);
+    res.prepare_payload();
+    if (head_only) {
+        http::response_serializer<http::string_body> serializer{res};
+        co_await http::async_write_header(stream, serializer, net::use_awaitable);
+        co_return;
+    }
+    co_await http::async_write(stream, res, net::use_awaitable);
 }
 
 template <typename Stream>
-boost::asio::awaitable<void> write_response(
+boost::asio::awaitable<void> write_string_response(
     Stream& stream,
     Response& moji_res,
     std::string& response_buffer,
     const bool keep_alive,
-    const unsigned version = 11) {
-        
-    if (moji_res.is_file()) {
-        beast::error_code ec;
-        http::file_body::value_type body;
-        body.open(moji_res.get_file_path().c_str(), beast::file_mode::scan, ec);
-
-        if (ec) {
-            co_await write_error(stream, http::status::not_found, "File not found", version);
-            co_return;
-        }
-
-        const auto size = body.size();
-        http::response<http::file_body> res{
-            std::piecewise_construct,
-            std::make_tuple(std::move(body)),
-            std::make_tuple(static_cast<http::status>(moji_res.get_status()), version)
-        };
-
-        for (const auto& [name, value] : moji_res.get_headers()) {
-            res.set(name, value);
-        }
-
-        res.content_length(size);
-        res.keep_alive(keep_alive);
-        res.prepare_payload();
-        co_await http::async_write(stream, res, net::use_awaitable);
-        co_return;
-    }
-
+    const unsigned version,
+    const bool head_only) {
     http::response<http::string_body> res{
         static_cast<http::status>(moji_res.get_status()),
         version};
@@ -183,6 +161,11 @@ boost::asio::awaitable<void> write_response(
     res.body() = moji_res.take_body();
     res.keep_alive(keep_alive);
     res.prepare_payload();
+    if (head_only) {
+        http::response_serializer<http::string_body> serializer{res};
+        co_await http::async_write_header(stream, serializer, net::use_awaitable);
+        co_return;
+    }
     if (res.body().size() <= max_flat_response_body) {
         // The session owns this buffer, and its next request waits for this write.
         flatten_response(res, response_buffer);
@@ -194,6 +177,70 @@ boost::asio::awaitable<void> write_response(
         co_return;
     }
     co_await http::async_write(stream, res, net::use_awaitable);
+}
+
+template <typename Stream>
+boost::asio::awaitable<void> write_file_response(
+    Stream& stream,
+    Response& moji_res,
+    std::string& response_buffer,
+    const bool keep_alive,
+    const unsigned version,
+    const bool head_only) {
+    beast::error_code ec;
+    http::file_body::value_type body;
+    body.open(moji_res.get_file_path().c_str(), beast::file_mode::scan, ec);
+
+    if (ec) {
+        // Preserve middleware headers and framing if the file disappears or
+        // becomes inaccessible between response selection and opening it.
+        if (ec == boost::system::errc::no_such_file_or_directory ||
+            ec == boost::system::errc::not_a_directory) {
+            moji_res.not_found("File not found");
+        } else if (ec == boost::system::errc::permission_denied) {
+            moji_res.forbidden("File is not accessible");
+        } else {
+            moji_res.status(500).json({{"error", "Unable to open file"}});
+        }
+        co_await write_string_response(
+            stream, moji_res, response_buffer, keep_alive, version, head_only);
+        co_return;
+    }
+
+    const auto size = body.size();
+    http::response<http::file_body> res{
+        std::piecewise_construct,
+        std::make_tuple(std::move(body)),
+        std::make_tuple(static_cast<http::status>(moji_res.get_status()), version)
+    };
+
+    for (const auto& [name, value] : moji_res.get_headers()) {
+        res.set(name, value);
+    }
+
+    res.content_length(size);
+    res.keep_alive(keep_alive);
+    res.prepare_payload();
+    if (head_only) {
+        http::response_serializer<http::file_body> serializer{res};
+        co_await http::async_write_header(stream, serializer, net::use_awaitable);
+        co_return;
+    }
+    co_await http::async_write(stream, res, net::use_awaitable);
+}
+
+template <typename Stream>
+boost::asio::awaitable<void> write_response(
+    Stream& stream,
+    Response& moji_res,
+    std::string& response_buffer,
+    const bool keep_alive,
+    const unsigned version = 11,
+    const bool head_only = false) {
+    if (moji_res.is_file()) {
+        return write_file_response(stream, moji_res, response_buffer, keep_alive, version, head_only);
+    }
+    return write_string_response(stream, moji_res, response_buffer, keep_alive, version, head_only);
 }
 
 } // namespace
@@ -236,7 +283,8 @@ net::awaitable<bool> HttpSession<Stream>::read_request() {
 
     if (auto error = read_error_response(ec)) {
         try {
-            co_await write_error(stream_, error->status, error->message, parser_->get().version());
+            co_await write_error(stream_, error->status, error->message,
+                parser_->get().version(), parser_->get().method() == http::verb::head);
         } catch (...) {
             // The peer may have disconnected before the error was written.
         }
@@ -249,6 +297,7 @@ net::awaitable<bool> HttpSession<Stream>::handle_request() {
     auto beast_req = parser_->release();
     bool keep_alive = beast_req.keep_alive();
     const unsigned version = beast_req.version();
+    const bool head_only = beast_req.method() == http::verb::head;
     Response moji_res;
     std::optional<ErrorResponse> pending_error;
 
@@ -265,9 +314,9 @@ net::awaitable<bool> HttpSession<Stream>::handle_request() {
 
     try {
         if (pending_error) {
-            co_await write_error(stream_, pending_error->status, pending_error->message, version);
+            co_await write_error(stream_, pending_error->status, pending_error->message, version, head_only);
         } else {
-            co_await write_response(stream_, moji_res, response_buffer_, keep_alive, version);
+            co_await write_response(stream_, moji_res, response_buffer_, keep_alive, version, head_only);
         }
     } catch (...) {
         co_return false;
