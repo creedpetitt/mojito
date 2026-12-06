@@ -33,6 +33,7 @@ std::string_view http_to_msg(const int status) {
         case 413: return "Payload Too Large";
         case 429: return "Too Many Requests";
         case 500: return "Internal Server Error";
+        case 503: return "Service Unavailable";
         default: return "Unknown";
     }
 }
@@ -167,24 +168,25 @@ Response& Response::accepted() {
     return *this;
 }
 
+Response& Response::error(const int code, const std::string_view message) {
+    status_code_ = code;
+    return json({{"error", http_to_msg(code)}, {"message", message}});
+}
+
 Response& Response::bad_request(const std::string& message) {
-    status_code_ = 400;
-    return this->json({{"error", "Bad Request"}, {"message", message}});
+    return error(400, message);
 }
 
 Response& Response::unauthorized(const std::string& message) {
-    status_code_ = 401;
-    return this->json({{"error", "Unauthorized"}, {"message", message}});
+    return error(401, message);
 }
 
 Response& Response::forbidden(const std::string& message) {
-    status_code_ = 403;
-    return this->json({{"error", "Forbidden"}, {"message", message}});
+    return error(403, message);
 }
 
 Response& Response::not_found(const std::string& message) {
-    status_code_ = 404;
-    return this->json({{"error", "Not Found"}, {"message", message}});
+    return error(404, message);
 }
 
 } // namespace moji

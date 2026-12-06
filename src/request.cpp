@@ -83,7 +83,7 @@ bool Request::has_header(std::string_view key) const {
 std::string_view Request::param(std::string_view key) const {
     const auto it = params_.find(std::string(key));
     if (it == params_.end()) {
-        throw HttpError(400, "Missing route param: " + std::string(key));
+        throw BadRequest("Missing route param: " + std::string(key));
     }
     return it->second;
 }

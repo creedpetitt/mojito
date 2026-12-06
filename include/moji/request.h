@@ -45,7 +45,7 @@ public:
         const auto value = param(key);
         auto parsed = detail::parse_parameter<T>(value);
         if (!parsed) {
-            throw HttpError(400, parsed.error().message);
+            throw BadRequest(parsed.error().message);
         }
         return std::move(*parsed);
     }
@@ -61,13 +61,13 @@ public:
 
         auto parsed = detail::parse_parameter<T>(*value);
         if (!parsed) {
-            throw HttpError(400, parsed.error().message);
+            throw BadRequest(parsed.error().message);
         }
         return std::move(*parsed);
     }
 
     template<typename T>
-    T query_or(std::string_view key, T default_value) const {
+    T query_or(const std::string_view key, T default_value) const {
         auto value = query<T>(key);
         if (!value) {
             return default_value;
@@ -79,12 +79,12 @@ public:
     Json json() const;
 
     template<typename T>
-    void set_state(std::string_view key, T&& value) {
+    void set_state(const std::string_view key, T&& value) {
         state_[std::string(key)] = std::make_any<std::remove_cvref_t<T>>(std::forward<T>(value));
     }
 
     template<typename T>
-    std::optional<T> state(std::string_view key) const {
+    std::optional<T> state(const std::string_view key) const {
         const auto it = state_.find(std::string(key));
         if (it == state_.end()) return std::nullopt;
         try {

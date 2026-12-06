@@ -8,7 +8,7 @@ namespace moji {
 
 namespace {
     void not_found_handler(Context& ctx) {
-        ctx.response().status(404).send("404 Not Found\n");
+        ctx.response().not_found();
     }
         
     const Handler& not_found() {
@@ -67,17 +67,9 @@ Async<Response> Dispatcher::handle(
         co_await run_middleware(0, ctx, *handler);
         
     } catch (const HttpError& e) {
-        response.status(e.status())
-           .json({
-            {"error", "HTTP Error"},
-            {"message", e.what()}
-        });
+        response.error(e.status(), e.what());
     } catch (const std::exception& e) {
-        response.status(500)
-           .json({
-            {"error", "Internal Server Error"},
-            {"message", e.what()}
-        });
+        response.error(500, e.what());
     }
 
     response.header("Connection", keep_alive ? "keep-alive" : "close");

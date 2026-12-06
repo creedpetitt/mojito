@@ -38,20 +38,20 @@ public:
 
 
     // Getters / Inspection
-    int get_status() const;
-    const std::string& get_body() const;
+    [[nodiscard]] int get_status() const;
+    [[nodiscard]] const std::string& get_body() const;
+    [[nodiscard]] const std::vector<Header>& get_headers() const;
+    [[nodiscard]] bool is_file() const;
+    [[nodiscard]] const std::string& get_file_path() const;
+    [[nodiscard]] std::string build_response() const;
     std::string take_body();
-    const std::vector<Header>& get_headers() const;
-    bool is_file() const;
-    const std::string& get_file_path() const;
-    std::string build_response() const;
-
 
     // Helper methods for common response patterns
     Response& redirect(const std::string& url, int code = 302);
     Response& no_content();
     Response& created(const std::string& location = "");
     Response& accepted();
+    Response& error(int code, std::string_view message);
     Response& bad_request(const std::string& message);
     Response& unauthorized(const std::string& message = "Unauthorized");
     Response& forbidden(const std::string& message = "Forbidden");
