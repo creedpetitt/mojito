@@ -7,8 +7,8 @@
 namespace moji {
 
 namespace {
-    void not_found_handler(Request&, Response& resp) {
-        resp.status(404).send("404 Not Found\n");
+    void not_found_handler(Context& ctx) {
+        ctx.response().status(404).send("404 Not Found\n");
     }
         
     const Handler& not_found() {
@@ -25,62 +25,65 @@ Dispatcher::Dispatcher(
 // Loop though middleware vector and transform req/res in steps
 Async<void> Dispatcher::run_middleware(
     size_t index,
-    Request& req,
-    Response& res,
+    Context& ctx,
     const Handler& final_handler) const {
     if (index < middleware_.size()) {
         const auto& mw = middleware_.at(index);
-        co_await mw(req, res, [this, index, &req, &res, &final_handler]() -> Async<void> {
-            co_await run_middleware(index + 1, req, res, final_handler);
+        co_await mw(ctx.request(), ctx.response(),
+            [this, index, &ctx, &final_handler]() -> Async<void> {
+            co_await run_middleware(index + 1,ctx, final_handler);
         });
     } else {
         if (const auto* sync = std::get_if<SyncHandler>(&final_handler)) {
-            (*sync)(req, res);
+            (*sync)(ctx);
         } else {
-            co_await std::get<AsyncHandler>(final_handler)(req, res);
+            co_await std::get<AsyncHandler>(final_handler)(ctx);
         }
     }
 }
 
 Async<Response> Dispatcher::handle(
-    Request& req, const std::string_view client_ip, 
+    Request req,
+    const std::string_view client_ip,
     const bool keep_alive) const {
-        
-    Response res;
+
+    Context ctx{std::move(req)};
+    auto& request = ctx.request();
+    auto& response = ctx.response();
     try {
         if (config_.expose_client_ip) {
-            req.set_state("client_ip", std::string(client_ip));
+            request.set_state("client_ip", std::string(client_ip));
         }
-        std::optional<MatchedRoute> match = router_.match(req.method(), req.path());
+        std::optional<MatchedRoute> match = router_.match(request.method(), request.path());
 
-        const Handler* handler = nullptr;
+        const Handler* handler;
         if (match.has_value()) {
-            req.set_route_params(std::move(match->params));
+            request.set_route_params(std::move(match->params));
             handler = match->handler;
         } else {
             handler = &not_found();
         }
         
-        co_await run_middleware(0, req, res, *handler);
+        co_await run_middleware(0, ctx, *handler);
         
     } catch (const HttpError& e) {
-        res.status(e.status())
+        response.status(e.status())
            .json({
             {"error", "HTTP Error"},
             {"message", e.what()}
         });
     } catch (const std::exception& e) {
-        res.status(500)
+        response.status(500)
            .json({
             {"error", "Internal Server Error"},
             {"message", e.what()}
         });
     }
 
-    res.header("Connection", keep_alive ? "keep-alive" : "close");
-    res.header("Server", config_.server_name);
+    response.header("Connection", keep_alive ? "keep-alive" : "close");
+    response.header("Server", config_.server_name);
 
-    co_return res;
+    co_return std::move(response);
 }
 
 } // namespace moji
