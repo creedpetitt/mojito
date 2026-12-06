@@ -29,9 +29,9 @@ Async<void> Dispatcher::run_middleware(
     const Handler& final_handler) const {
     if (index < middleware_.size()) {
         const auto& mw = middleware_.at(index);
-        co_await mw(ctx.request(), ctx.response(),
+        co_await mw(ctx,
             [this, index, &ctx, &final_handler]() -> Async<void> {
-            co_await run_middleware(index + 1,ctx, final_handler);
+            co_await run_middleware(index + 1, ctx, final_handler);
         });
     } else {
         if (const auto* sync = std::get_if<SyncHandler>(&final_handler)) {

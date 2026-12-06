@@ -65,12 +65,12 @@ fs::path canonical_file(const fs::path& root, const fs::path& candidate) {
     check_file_error(ec);
 
     // Compare filesystem components: /public-other is not beneath /public.
-    const auto match = std::mismatch(
+    const auto [fst, snd] = std::mismatch(
         root.begin(), root.end(), file.begin(), file.end());
-    if (match.first != root.end()) {
+    if (fst != root.end()) {
         throw Forbidden("Static path escapes the configured root");
     }
-    for (auto part = match.second; part != file.end(); ++part) {
+    for (auto part = snd; part != file.end(); ++part) {
         if (part->string().starts_with('.')) {
             throw Forbidden("Static dotfiles are not accessible");
         }
@@ -79,7 +79,7 @@ fs::path canonical_file(const fs::path& root, const fs::path& candidate) {
 }
 
 fs::path resolve_static_path(
-    const fs::path& root, std::string_view mount, std::string_view path) {
+    const fs::path& root, const std::string_view mount, const std::string_view path) {
     auto candidate = root;
     // Split encoded segments before decoding so %2F cannot add a directory level.
     const auto suffix = path.substr(mount == "/" ? 0 : mount.size());
@@ -98,8 +98,8 @@ fs::path resolve_static_path(
 
 std::string_view mime_type(const fs::path& file) {
     auto extension = file.extension().string();
-    std::transform(extension.begin(), extension.end(), extension.begin(),
-        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    std::ranges::transform(extension, extension.begin(),
+                           [](const unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
 
     static constexpr std::pair<std::string_view, std::string_view> types[] = {
         {".html", "text/html; charset=utf-8"}, {".htm", "text/html; charset=utf-8"},
@@ -127,7 +127,9 @@ Middleware static_files(std::string mount, fs::path root) {
     }
 
     return [mount = std::move(mount), root = std::move(root)]
-        (Request& req, Response& res, Next next) -> Async<void> {
+        (Context& ctx, Next next) -> Async<void> {
+        const auto& req = ctx.request();
+        auto& res = ctx.response();
         if ((req.method() != "GET" && req.method() != "HEAD") ||
             !matches_mount(req.path(), mount)) {
             co_await next();
