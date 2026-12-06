@@ -1,6 +1,15 @@
 find_package(GTest CONFIG REQUIRED)
 
 add_executable(moji_unit_tests
+    unit/app_test.cpp
+    unit/config_test.cpp
+    unit/dispatcher_test.cpp
+    unit/json_test.cpp
+    unit/middleware_test.cpp
+    unit/parameter_test.cpp
+    unit/request_test.cpp
+    unit/response_test.cpp
+    unit/router_test.cpp
 )
 
 target_include_directories(moji_unit_tests
