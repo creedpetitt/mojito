@@ -2,6 +2,7 @@
 
 #include <moji/exceptions.h>
 
+#include <iostream>
 #include <utility>
 
 namespace moji {
@@ -69,7 +70,8 @@ Async<Response> Dispatcher::handle(
     } catch (const HttpError& e) {
         response.error(e.status(), e.what());
     } catch (const std::exception& e) {
-        response.error(500, e.what());
+        std::cerr << "Unhandled Handler Error: " << e.what() << "\n";
+        response.error(500, "Internal Server Error");
     }
 
     response.header("Connection", keep_alive ? "keep-alive" : "close");
