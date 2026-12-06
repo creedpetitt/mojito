@@ -8,17 +8,6 @@ namespace moji {
 
 namespace {
 
-std::string_view path_without_query(std::string_view target) {
-    const size_t query_pos = target.find('?');
-    auto path = target.substr(0, query_pos);
-
-    if (path.size() > 1 && path.back() == '/') {
-        path.remove_suffix(1);
-    }
-
-    return path;
-}
-
 std::vector<std::string_view> split_view(std::string_view path) {
     std::vector<std::string_view> segments;
     if (path.empty() || path == "/") {
@@ -91,19 +80,18 @@ void Router::add_route(
     const std::string& path, Handler handler) {
         
     routes_.push_back({
-        std::string(method),
-        path,
-        split(path),
-        std::move(handler)
+        .method = std::string(method),
+        .path = path,
+        .segments = split(path),
+        .handler = std::move(handler)
     });
 }
 
 std::optional<MatchedRoute> Router::match(
     const std::string_view method,
     const std::string_view path) const {
-        
-    const auto request_path = path_without_query(path);
-    const auto request_segments = split_view(request_path);
+
+    const auto request_segments = split_view(path);
 
     for (const auto& route : routes_) {
         if (route.method != method) continue;
@@ -111,7 +99,7 @@ std::optional<MatchedRoute> Router::match(
 
         std::unordered_map<std::string, std::string> params;
         if (match_segments(route.segments, request_segments, params)) {
-            return MatchedRoute{&route.handler, std::move(params)};
+            return MatchedRoute{.handler = &route.handler, .params = std::move(params)};
         }
     }
 

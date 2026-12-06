@@ -26,9 +26,9 @@ public:
 
     void add_route(std::string_view method, const std::string& path, Handler handler);
 
-    std::optional<MatchedRoute> match(std::string_view method, std::string_view path) const;
+    [[nodiscard]] std::optional<MatchedRoute> match(std::string_view method, std::string_view path) const;
 
-    const std::vector<RouteEntry>& routes() const noexcept { return routes_; }
+    [[nodiscard]] const std::vector<RouteEntry>& routes() const noexcept { return routes_; }
 
 private:
     std::vector<RouteEntry> routes_;
