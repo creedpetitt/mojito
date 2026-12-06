@@ -143,6 +143,7 @@ net::awaitable<void> HttpSession<Stream>::write_error(
     const http::status status,
     const std::string_view message,
     const WriteOptions opts) {
+    beast::get_lowest_layer(stream_).expires_after(config_.timeout_seconds);
     http::response<http::string_body> res{status, opts.version};
     res.set(http::field::content_type, "text/plain");
     res.body() = std::string(message);
@@ -228,6 +229,7 @@ template<class Stream>
 net::awaitable<void> HttpSession<Stream>::write_response(
     Response& moji_res,
     const WriteOptions opts) {
+    beast::get_lowest_layer(stream_).expires_after(config_.timeout_seconds);
     if (moji_res.is_file()) {
         return write_file_response(moji_res, opts);
     }
