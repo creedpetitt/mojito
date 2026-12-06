@@ -20,6 +20,7 @@ namespace net = boost::asio;
 
 namespace moji {
 
+namespace {
 template<class Stream>
 struct StreamTraits {
     static void shutdown(Stream& stream) {
@@ -31,8 +32,6 @@ struct StreamTraits {
         return beast::get_lowest_layer(stream).socket();
     }
 };
-
-namespace {
 
 struct ErrorResponse {
     http::status status;
@@ -65,7 +64,7 @@ std::optional<ErrorResponse> read_error_response(const beast::error_code& ec) {
 // to the connection boundary. A system error closes without another write.
 std::optional<ErrorResponse> handler_error_response(std::exception_ptr error) {
     try {
-        std::rethrow_exception(error);
+        std::rethrow_exception(std::move(error));
     } catch (const HttpError& e) {
         return ErrorResponse{static_cast<http::status>(e.status()), e.what()};
     } catch (const boost::system::system_error& e) {
@@ -75,7 +74,9 @@ std::optional<ErrorResponse> handler_error_response(std::exception_ptr error) {
         return std::nullopt;
     } catch (const std::exception& e) {
         std::cerr << "Async Handler Error: " << e.what() << "\n";
-        return ErrorResponse{http::status::internal_server_error, "Internal Server Error"};
+        return ErrorResponse{
+            .status = http::status::internal_server_error,
+            .message = "Internal Server Error"};
     }
 }
 
@@ -99,7 +100,8 @@ constexpr std::size_t max_retained_response_buffer = 128 * 1024;
 
 void flatten_response(
     http::response<http::string_body>& response,
-    std::string& wire) {
+    std::string& wire)
+{
     http::response_serializer<http::string_body> serializer{response};
     wire.clear();
     wire.reserve(256 + response.body().size());
@@ -122,71 +124,70 @@ void flatten_response(
     }
 }
 
-template <typename Stream>
-boost::asio::awaitable<void> write_error(
-    Stream& stream,
+template <class Body>
+void prepare_beast_response(
+    http::response<Body>& res,
+    const Response& moji_res,
+    const bool keep_alive) {
+    for (const auto& [name, value] : moji_res.get_headers()) {
+        res.set(name, value);
+    }
+    res.keep_alive(keep_alive);
+    res.prepare_payload();
+}
+
+} // namespace
+
+template<class Stream>
+net::awaitable<void> HttpSession<Stream>::write_error(
     const http::status status,
     const std::string_view message,
-    const unsigned version = 11,
-    const bool head_only = false) {
-    http::response<http::string_body> res{status, version};
+    const WriteOptions opts) {
+    http::response<http::string_body> res{status, opts.version};
     res.set(http::field::content_type, "text/plain");
     res.body() = std::string(message);
     res.keep_alive(false);
     res.prepare_payload();
-    if (head_only) {
+    if (opts.head_only) {
         http::response_serializer<http::string_body> serializer{res};
-        co_await http::async_write_header(stream, serializer, net::use_awaitable);
+        co_await http::async_write_header(stream_, serializer, net::use_awaitable);
         co_return;
     }
-    co_await http::async_write(stream, res, net::use_awaitable);
+    co_await http::async_write(stream_, res, net::use_awaitable);
 }
 
-template <typename Stream>
-boost::asio::awaitable<void> write_string_response(
-    Stream& stream,
+template<class Stream>
+net::awaitable<void> HttpSession<Stream>::write_string_response(
     Response& moji_res,
-    std::string& response_buffer,
-    const bool keep_alive,
-    const unsigned version,
-    const bool head_only) {
+    const WriteOptions opts) {
     http::response<http::string_body> res{
         static_cast<http::status>(moji_res.get_status()),
-        version};
-
-    for (const auto& [name, value] : moji_res.get_headers()) {
-        res.set(name, value);
-    }
+        opts.version};
 
     res.body() = moji_res.take_body();
-    res.keep_alive(keep_alive);
-    res.prepare_payload();
-    if (head_only) {
+    prepare_beast_response(res, moji_res, opts.keep_alive);
+    if (opts.head_only) {
         http::response_serializer<http::string_body> serializer{res};
-        co_await http::async_write_header(stream, serializer, net::use_awaitable);
+        co_await http::async_write_header(stream_, serializer, net::use_awaitable);
         co_return;
     }
     if (res.body().size() <= max_flat_response_body) {
         // The session owns this buffer, and its next request waits for this write.
-        flatten_response(res, response_buffer);
-        co_await net::async_write(stream, net::buffer(response_buffer), net::use_awaitable);
+        flatten_response(res, response_buffer_);
+        co_await net::async_write(stream_, net::buffer(response_buffer_), net::use_awaitable);
         // Do not retain an unusually large allocation caused by response headers.
-        if (response_buffer.capacity() > max_retained_response_buffer) {
-            std::string{}.swap(response_buffer);
+        if (response_buffer_.capacity() > max_retained_response_buffer) {
+            std::string{}.swap(response_buffer_);
         }
         co_return;
     }
-    co_await http::async_write(stream, res, net::use_awaitable);
+    co_await http::async_write(stream_, res, net::use_awaitable);
 }
 
-template <typename Stream>
-boost::asio::awaitable<void> write_file_response(
-    Stream& stream,
+template<class Stream>
+net::awaitable<void> HttpSession<Stream>::write_file_response(
     Response& moji_res,
-    std::string& response_buffer,
-    const bool keep_alive,
-    const unsigned version,
-    const bool head_only) {
+    const WriteOptions opts) {
     beast::error_code ec;
     http::file_body::value_type body;
     body.open(moji_res.get_file_path().c_str(), beast::file_mode::scan, ec);
@@ -200,10 +201,9 @@ boost::asio::awaitable<void> write_file_response(
         } else if (ec == boost::system::errc::permission_denied) {
             moji_res.forbidden("File is not accessible");
         } else {
-            moji_res.status(500).json({{"error", "Unable to open file"}});
+            moji_res.error(500, "Unable to open file");
         }
-        co_await write_string_response(
-            stream, moji_res, response_buffer, keep_alive, version, head_only);
+        co_await write_string_response(moji_res, opts);
         co_return;
     }
 
@@ -211,39 +211,28 @@ boost::asio::awaitable<void> write_file_response(
     http::response<http::file_body> res{
         std::piecewise_construct,
         std::make_tuple(std::move(body)),
-        std::make_tuple(static_cast<http::status>(moji_res.get_status()), version)
+        std::make_tuple(static_cast<http::status>(moji_res.get_status()), opts.version)
     };
 
-    for (const auto& [name, value] : moji_res.get_headers()) {
-        res.set(name, value);
-    }
-
     res.content_length(size);
-    res.keep_alive(keep_alive);
-    res.prepare_payload();
-    if (head_only) {
+    prepare_beast_response(res, moji_res, opts.keep_alive);
+    if (opts.head_only) {
         http::response_serializer<http::file_body> serializer{res};
-        co_await http::async_write_header(stream, serializer, net::use_awaitable);
+        co_await http::async_write_header(stream_, serializer, net::use_awaitable);
         co_return;
     }
-    co_await http::async_write(stream, res, net::use_awaitable);
+    co_await http::async_write(stream_, res, net::use_awaitable);
 }
 
-template <typename Stream>
-boost::asio::awaitable<void> write_response(
-    Stream& stream,
+template<class Stream>
+net::awaitable<void> HttpSession<Stream>::write_response(
     Response& moji_res,
-    std::string& response_buffer,
-    const bool keep_alive,
-    const unsigned version = 11,
-    const bool head_only = false) {
+    const WriteOptions opts) {
     if (moji_res.is_file()) {
-        return write_file_response(stream, moji_res, response_buffer, keep_alive, version, head_only);
+        return write_file_response(moji_res, opts);
     }
-    return write_string_response(stream, moji_res, response_buffer, keep_alive, version, head_only);
+    return write_string_response(moji_res, opts);
 }
-
-} // namespace
 
 template<class Stream>
 HttpSession<Stream>::HttpSession(
@@ -283,8 +272,10 @@ net::awaitable<bool> HttpSession<Stream>::read_request() {
 
     if (auto error = read_error_response(ec)) {
         try {
-            co_await write_error(stream_, error->status, error->message,
-                parser_->get().version(), parser_->get().method() == http::verb::head);
+            co_await write_error(error->status, error->message, {
+                .version = parser_->get().version(),
+                .head_only = parser_->get().method() == http::verb::head,
+            });
         } catch (...) {
             // The peer may have disconnected before the error was written.
         }
@@ -295,38 +286,40 @@ net::awaitable<bool> HttpSession<Stream>::read_request() {
 template<class Stream>
 net::awaitable<bool> HttpSession<Stream>::handle_request() {
     auto beast_req = parser_->release();
-    bool keep_alive = beast_req.keep_alive();
-    const unsigned version = beast_req.version();
-    const bool head_only = beast_req.method() == http::verb::head;
+    WriteOptions opts{
+        .keep_alive = beast_req.keep_alive(),
+        .version = beast_req.version(),
+        .head_only = beast_req.method() == http::verb::head,
+    };
     Response moji_res;
     std::optional<ErrorResponse> pending_error;
 
     try {
         auto req = make_request(std::move(beast_req));
-        moji_res = co_await dispatcher_.handle(req, client_ip_, keep_alive);
+        moji_res = co_await dispatcher_.handle(std::move(req), client_ip_, opts.keep_alive);
     } catch (...) {
         pending_error = handler_error_response(std::current_exception());
         if (!pending_error) {
             co_return false;
         }
-        keep_alive = false;
+        opts.keep_alive = false;
     }
 
     try {
         if (pending_error) {
-            co_await write_error(stream_, pending_error->status, pending_error->message, version, head_only);
+            co_await write_error(pending_error->status, pending_error->message, opts);
         } else {
-            co_await write_response(stream_, moji_res, response_buffer_, keep_alive, version, head_only);
+            co_await write_response(moji_res, opts);
         }
     } catch (...) {
         co_return false;
     }
-    co_return keep_alive;
+    co_return opts.keep_alive;
 }
 
 template<class Stream>
 net::awaitable<void> HttpSession<Stream>::run_connection(
-    std::shared_ptr<HttpSession<Stream>> self) {
+    std::shared_ptr<HttpSession> self) {
     // This frame owns the session while its read and handler helpers suspend.
     try {
         co_await self->handshake();

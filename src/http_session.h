@@ -29,6 +29,7 @@ using TlsStream = beast::ssl_stream<HttpStream>;
 #endif
 
     class Dispatcher;
+    class Response;
 
     template <class Stream>
     class HttpSession : public std::enable_shared_from_this<HttpSession<Stream>> {
@@ -50,11 +51,24 @@ using TlsStream = beast::ssl_stream<HttpStream>;
         void run();
 
     private:
+        struct WriteOptions {
+            bool keep_alive{false};
+            unsigned version{11};
+            bool head_only{false};
+        };
+
         static net::awaitable<void> run_connection(
-            std::shared_ptr<HttpSession<Stream>> self);
+            std::shared_ptr<HttpSession> self);
         void prepare_read();
         net::awaitable<bool> read_request();
         net::awaitable<bool> handle_request();
+        net::awaitable<void> write_error(
+            http::status status,
+            std::string_view message,
+            WriteOptions opts);
+        net::awaitable<void> write_string_response(Response& moji_res, WriteOptions opts);
+        net::awaitable<void> write_file_response(Response& moji_res, WriteOptions opts);
+        net::awaitable<void> write_response(Response& moji_res, WriteOptions opts);
         net::awaitable<void> handshake();
         net::awaitable<void> shutdown_session();
         std::string get_client_ip();
