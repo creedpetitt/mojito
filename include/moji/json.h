@@ -60,7 +60,7 @@ public:
     Json(const Json& other);
     Json(Json&& other);
     Json& operator=(const Json& other);
-    Json& operator=(Json&& other);
+    Json& operator=(Json&& other) noexcept ;
     ~Json();
 
     static Json object(std::initializer_list<Member> members);
@@ -93,7 +93,29 @@ public:
 
     template<typename T>
     T as() const {
-        static_assert(detail::unsupported_json_as_v<T>, "Unsupported Json::as<T>() type.");
+        if constexpr (std::same_as<T, bool>) {
+            return as_bool();
+        } else if constexpr (std::signed_integral<T>) {
+            const auto value = as_int64();
+            if (!std::in_range<T>(value)) {
+                throw BadRequest("JSON number is out of range");
+            }
+            return static_cast<T>(value);
+        } else if constexpr (std::unsigned_integral<T>) {
+            const auto value = as_uint64();
+            if (!std::in_range<T>(value)) {
+                throw BadRequest("JSON number is out of range");
+            }
+            return static_cast<T>(value);
+        } else if constexpr (std::same_as<T, double>) {
+            return as_double();
+        } else if constexpr (std::same_as<T, std::string>) {
+            return as_string();
+        } else if constexpr (std::same_as<T, Json>) {
+            return *this;
+        } else {
+            static_assert(detail::unsupported_json_as_v<T>, "Unsupported Json::as<T>() type.");
+        }
     }
 
     template<typename T>
@@ -116,17 +138,14 @@ public:
     std::string dump() const;
 
 private:
+    bool as_bool() const;
+    std::int64_t as_int64() const;
+    std::uint64_t as_uint64() const;
+    double as_double() const;
+    std::string as_string() const;
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
-
-template<> bool Json::as<bool>() const;
-template<> std::string Json::as<std::string>() const;
-template<> int Json::as<int>() const;
-template<> unsigned int Json::as<unsigned int>() const;
-template<> std::int64_t Json::as<std::int64_t>() const;
-template<> std::uint64_t Json::as<std::uint64_t>() const;
-template<> double Json::as<double>() const;
-template<> Json Json::as<Json>() const;
 
 } // namespace moji

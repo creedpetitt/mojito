@@ -2,7 +2,7 @@
 
 #include <boost/json.hpp>
 
-#include <limits>
+#include <utility>
 
 namespace moji {
 
@@ -11,22 +11,6 @@ struct Json::Impl {
 };
 
 namespace {
-
-template<typename T>
-T checked_integer(std::int64_t value, std::string_view type_name) {
-    if (value < std::numeric_limits<T>::min() || value > std::numeric_limits<T>::max()) {
-        throw BadRequest("JSON number is out of range for " + std::string(type_name));
-    }
-    return static_cast<T>(value);
-}
-
-template<typename T>
-T checked_unsigned(std::uint64_t value, std::string_view type_name) {
-    if (value > std::numeric_limits<T>::max()) {
-        throw BadRequest("JSON number is out of range for " + std::string(type_name));
-    }
-    return static_cast<T>(value);
-}
 
 [[noreturn]] void throw_type_error(std::string_view expected) {
     throw BadRequest("Expected JSON " + std::string(expected));
@@ -92,7 +76,7 @@ Json& Json::operator=(const Json& other) {
     return *this;
 }
 
-Json& Json::operator=(Json&& other) {
+Json& Json::operator=(Json&& other) noexcept {
     if (this != &other) {
         impl_ = std::move(other.impl_);
         if (!impl_) {
@@ -221,82 +205,53 @@ void Json::set(std::string_view key, Json value) {
     impl_->value.as_object().insert_or_assign(key, value.impl_->value);
 }
 
-template<>
-bool Json::as<bool>() const {
+bool Json::as_bool() const {
     if (!impl_->value.is_bool()) {
         throw_type_error("bool");
     }
     return impl_->value.as_bool();
 }
 
-template<>
-int Json::as<int>() const {
+std::int64_t Json::as_int64() const {
     if (impl_->value.is_int64()) {
-        return checked_integer<int>(impl_->value.as_int64(), "int");
+        return impl_->value.as_int64();
     }
     if (impl_->value.is_uint64()) {
-        return checked_unsigned<int>(impl_->value.as_uint64(), "int");
+        const auto value = impl_->value.as_uint64();
+        if (!std::in_range<std::int64_t>(value)) {
+            throw BadRequest("JSON number is out of range");
+        }
+        return static_cast<std::int64_t>(value);
     }
     throw_type_error("int");
 }
 
-template<>
-unsigned int Json::as<unsigned int>() const {
-    if (impl_->value.is_uint64()) {
-        return checked_unsigned<unsigned int>(impl_->value.as_uint64(), "unsigned int");
-    }
-    if (impl_->value.is_int64()) {
-        const auto value = impl_->value.as_int64();
-        if (value < 0) {
-            throw BadRequest("JSON number is out of range for unsigned int");
-        }
-        return checked_unsigned<unsigned int>(static_cast<std::uint64_t>(value), "unsigned int");
-    }
-    throw_type_error("unsigned int");
-}
-
-template<>
-std::int64_t Json::as<std::int64_t>() const {
-    if (!impl_->value.is_int64()) {
-        throw_type_error("int");
-    }
-    return impl_->value.as_int64();
-}
-
-template<>
-std::uint64_t Json::as<std::uint64_t>() const {
+std::uint64_t Json::as_uint64() const {
     if (impl_->value.is_uint64()) {
         return impl_->value.as_uint64();
     }
     if (impl_->value.is_int64()) {
         const auto value = impl_->value.as_int64();
         if (value < 0) {
-            throw BadRequest("JSON number is out of range for uint64_t");
+            throw BadRequest("JSON number is out of range");
         }
         return static_cast<std::uint64_t>(value);
     }
     throw_type_error("uint");
 }
 
-template<>
-double Json::as<double>() const {
+double Json::as_double() const {
     if (!impl_->value.is_number()) {
         throw_type_error("number");
     }
     return impl_->value.as_double();
 }
 
-template<>
-std::string Json::as<std::string>() const {
+std::string Json::as_string() const {
     if (!impl_->value.is_string()) {
         throw_type_error("string");
     }
     return std::string(impl_->value.as_string());
-}
-
-template<>
-Json Json::as<Json>() const {
-    return *this;
 }
 
 Json::operator std::string() const {
