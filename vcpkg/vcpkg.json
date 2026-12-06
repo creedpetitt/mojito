@@ -10,6 +10,10 @@
     "tls": {
       "description": "OpenSSL dependencies for HTTPS support",
       "dependencies": ["openssl"]
+    },
+    "tests" : {
+      "description": "GTest framework for unit testing",
+      "dependencies": ["gtest"]
     }
   }
 }

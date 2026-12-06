@@ -12,10 +12,10 @@ else()
   set(moji_DEFAULT_INSTALL OFF)
 endif()
 
-option(
-  moji_INSTALL "Generate install rules for moji" ${moji_DEFAULT_INSTALL})
+option(moji_INSTALL "Generate install rules for moji" ${moji_DEFAULT_INSTALL})
 option(moji_ENABLE_TLS "Enable OpenSSL dependencies for HTTPS support" OFF)
 option(moji_BUILD_EXAMPLES "Build the educational example applications" OFF)
+option(moji_BUILD_TESTS "Build the internal testing suite" OFF)
 
 moji_setup_boost()
 find_package(Threads REQUIRED)
@@ -64,6 +64,11 @@ endif()
 
 if(moji_BUILD_EXAMPLES)
   add_subdirectory(examples)
+endif()
+
+if(moji_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
 endif()
 
 if(moji_INSTALL)
