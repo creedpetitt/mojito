@@ -4,27 +4,6 @@ moji has one application and one listening server. `ExecutionModel` changes how 
 
 ## Ownership
 
-```mermaid
-flowchart TD
-    App["App"] --> Config["Immutable Config"]
-    App --> Router["Router and stored handlers"]
-    App --> MW["Middleware vector"]
-    App --> Dispatcher["Dispatcher"]
-    App --> Server["Server"]
-    Server --> Engines["EnginePool"]
-    Server --> Listener["Listener and TCP acceptor"]
-    Server --> Signals["SignalHandler"]
-    Server --> TLS["Optional TLS context"]
-    Engines --> Contexts["io_context objects and work guards"]
-    Contexts -->|"pending coroutine owns"| Session["HttpSession of a concrete stream type"]
-    Dispatcher -.->|"borrows"| Config
-    Dispatcher -.->|"borrows"| Router
-    Dispatcher -.->|"borrows"| MW
-    Server -.->|"borrows"| Dispatcher
-    Session -.->|"borrows"| Config
-    Session -.->|"borrows"| Dispatcher
-```
-
 `App` owns the router, middleware, config, dispatcher, and server. The dispatcher/server/session borrow stable references to those objects. Register routes and middleware before startup; those containers are not mutated while serving requests.
 
 The listener accepts a socket and constructs a shared session. After `session->run()`, the local shared pointer can disappear: the connection coroutine holds a `shared_ptr` parameter across its suspensions. The listener does not store a collection of sessions.
@@ -104,53 +83,17 @@ Neither model makes blocking work free. A blocking handler occupies its worker. 
 
 ## Connection and request flow
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant Listener
-    participant Server
-    participant Session as HttpSession
-    participant Dispatcher
-    participant Router
-    participant Middleware
-    participant Handler
-    Client->>Listener: TCP connect
-    Listener->>Server: Accepted socket with assigned executor
-    Server->>Session: Construct plain or TLS stream and call run
-    Note over Session: Connection coroutine retains session ownership
-    opt HTTPS
-        Session->>Client: Await TLS server handshake
-    end
-    loop Each keep-alive request
-        Client->>Session: HTTP bytes
-        Session->>Session: Beast parse, body limit, construct Request
-        Session->>Dispatcher: handle request
-        Dispatcher->>Router: Match method and path
-        Router-->>Dispatcher: Handler and captured parameters, or no match
-        Dispatcher->>Middleware: Await registered chain
-        Middleware->>Handler: Direct sync call or await async call
-        Handler-->>Middleware: Fill response or return value
-        Middleware-->>Dispatcher: Unwind chain
-        Dispatcher-->>Session: Response with framework headers
-        Session->>Client: Await response write
-    end
-    opt Normal TLS connection close
-        Session->>Client: Await TLS shutdown with deadline
-    end
-    Session->>Client: TCP cleanup
-```
-
 `HttpSession<Stream>` shares the HTTP logic between `HttpStream` (`beast::tcp_stream`) and optional `TlsStream` (`beast::ssl_stream<HttpStream>`). Build guards remove SSL includes, context members, branches, and instantiations when TLS is disabled.
 
 The handshake helper is awaited once per connection. For plain streams it returns immediately. For TLS streams it performs the handshake before any HTTP parsing. Normal TLS shutdown is also per connection, not per request.
 
-A new Beast parser, moji request, and moji response are prepared for each request. The session's incoming flat buffer persists, including unread bytes belonging to a later pipelined request. Keep-alive reuses the connection/session, not one immutable request object.
+A new Beast parser and `Context` (owning a `Request` and `Response`) are prepared for each request. The session's incoming flat buffer persists, including unread bytes belonging to a later pipelined request. Keep-alive reuses the connection/session, not one immutable request object.
 
 ## Handler adaptation and middleware
 
-At registration, `App::wrap_handler()` examines the callable's return type using the function traits and `async_result` specialization. It stores either a `SyncHandler` or an `AsyncHandler` in a variant. The dispatcher checks that stored alternative when invoking the matched handler.
+Handlers and middleware share one `Context&` currency (`ctx.request()` and `ctx.response()`). At registration, `App::wrap_handler()` inspects the callable's `std::invoke_result_t<Func&, Context&>` via `async_result` and stores either a `SyncHandler` or an `AsyncHandler` in a variant. The dispatcher checks that stored alternative when invoking the matched handler.
 
-Synchronous handlers are called directly; asynchronous handlers are awaited. This distinction is independent of the execution model. All connections still use asynchronous network I/O, and middleware still has an asynchronous `Next` interface.
+Synchronous handlers are called directly; asynchronous handlers are awaited. This distinction is independent of the execution model. All connections still use asynchronous network I/O, and middleware uses an asynchronous `(Context&, Next)` interface.
 
 A `co_await` can suspend when an operation is pending, allowing the worker to run other ready work. It need not suspend if the result is already available. CPU work and blocking APIs remain ordinary work on the current thread.
 
@@ -160,8 +103,7 @@ The router currently performs a linear scan of pre-split registered routes. Midd
 
 The session converts moji's response into a Beast response. For string bodies up to 64 KiB, it collects Beast serializer buffers into the session-owned outgoing string and awaits an Asio write on `stream_`. Files and larger bodies use Beast's normal response-writing path.
 
-`write_response()` selects the private string/file writer without adding another
-coroutine frame. HEAD requests use header-only serialization, including errors.
+`HttpSession<Stream>::write_response()` selects the private string/file writer using `WriteOptions` (`keep_alive`, `version`, `head_only`) without adding another coroutine frame. HEAD requests use header-only serialization, including errors.
 Static-file middleware maps a URL mount to an application-controlled file path;
 the existing session writer still owns opening and transferring the file. See
 [static files](static-files.md) for containment rules and filesystem limitations.
@@ -190,8 +132,8 @@ Pass owned values into background coroutines and handle failures inside tasks wh
 | Bind or certificate load failure | Exception propagates from `init()` after cleanup |
 | Malformed HTTP / invalid target | Session-level 400 where a response can be sent; connection ends |
 | Oversized request body | Session-level 413; connection ends |
-| Handler/middleware `HttpError` | Dispatcher JSON error with its status |
-| Other standard handler/middleware exception | Dispatcher JSON 500 including exception message |
+| Handler/middleware `HttpError` | Dispatcher JSON error (`{"error": "<status text>", "message": ...}`) via `Response::error()` |
+| Other standard handler/middleware exception | Dispatcher JSON 500 via `Response::error()` including exception message |
 | Normal disconnect, cancellation, or timeout | Connection ends without another ordinary response |
 | TLS handshake failure | Session boundary catches/logs and cleans up the transport |
 
@@ -203,7 +145,8 @@ The app must outlive its blocking `init()` and concurrent public calls. Both mod
 
 | Area | Source |
 |---|---|
-| Public registration and handler adaptation | [app.h](../include/moji/app.h) |
+| Public registration and handler adaptation | [app.h](../include/moji/app.h), [context.h](../include/moji/context.h) |
+| Dispatch, routing, and response building | [dispatcher.cpp](../src/dispatcher.cpp), [response.cpp](../src/response.cpp) |
 | Lifecycle and ownership | [app.cpp](../src/app.cpp) |
 | Context ownership and executor selection | [engine_pool.cpp](../src/engine_pool.cpp) |
 | Listener, worker startup, signals, TLS context | [server.cpp](../src/server.cpp), [listener.cpp](../src/listener.cpp) |

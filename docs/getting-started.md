@@ -15,11 +15,12 @@ int main() {
 
     moji::App app{config};
 
-    app.get("/", []() {
+    app.get("/", [](moji::Context&) {
         return "Hello from moji!\n";
     });
 
-    app.get("/users/:id", [](const moji::Request& req) {
+    app.get("/users/:id", [](moji::Context& ctx) {
+        const auto& req = ctx.request();
         return moji::Json{
             {"id", req.param<int>("id")},
             {"verbose", req.query_or<bool>("verbose", false)}
@@ -46,10 +47,10 @@ The second response contains `{"id":42,"verbose":true}`. An invalid integer prod
 An ordinary function is suitable for an immediate response:
 
 ```cpp
-app.get("/ready", []() { return "ready\n"; });
+app.get("/ready", [](moji::Context&) { return "ready\n"; });
 
-app.post("/accepted", [](moji::Response& res) {
-    res.accepted().json({{"queued", true}});
+app.post("/accepted", [](moji::Context& ctx) {
+    ctx.response().accepted().json({{"queued", true}});
 });
 ```
 
@@ -61,7 +62,7 @@ Use a coroutine when you need to await an asynchronous operation. This route use
 #include <boost/asio/use_awaitable.hpp>
 #include <chrono>
 
-moji::Async<moji::Json> wait_route() {
+moji::Async<moji::Json> wait_route(moji::Context&) {
     const auto executor = co_await boost::asio::this_coro::executor;
     boost::asio::steady_timer timer{executor};
     timer.expires_after(std::chrono::milliseconds(100));
@@ -78,8 +79,8 @@ Both styles can coexist. Returning `Async<T>` does not make a blocking operation
 ## Read JSON
 
 ```cpp
-app.post("/greet", [](const moji::Request& req) {
-    auto body = req.json();
+app.post("/greet", [](moji::Context& ctx) {
+    auto body = ctx.request().json();
     auto name = body["name"].as<std::string>();
     return moji::Json{{"message", "Hello, " + name}};
 });

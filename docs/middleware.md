@@ -3,9 +3,9 @@
 Middleware runs around the selected route handler. Register it before `app.init()`:
 
 ```cpp
-app.use([](moji::Request& req, moji::Response& res, moji::Next next)
+app.use([](moji::Context& ctx, moji::Next next)
         -> moji::Async<void> {
-    res.header("X-Service", "my-api");
+    ctx.response().header("X-Service", "my-api");
     co_await next();
 });
 ```
@@ -23,13 +23,13 @@ A before → B before → handler → B after → A after
 ```cpp
 #include <chrono>
 
-app.use([](moji::Request&, moji::Response& res, moji::Next next)
+app.use([](moji::Context& ctx, moji::Next next)
         -> moji::Async<void> {
     const auto start = std::chrono::steady_clock::now();
     co_await next();
     const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now() - start).count();
-    res.header("X-Response-Time-US", std::to_string(elapsed));
+    ctx.response().header("X-Response-Time-US", std::to_string(elapsed));
 });
 ```
 
@@ -42,10 +42,10 @@ Middleware is global and also runs for the fallback 404 handler. Route lookup oc
 Return without awaiting `next()` to bypass the remaining middleware and handler:
 
 ```cpp
-app.use([](moji::Request& req, moji::Response& res, moji::Next next)
+app.use([](moji::Context& ctx, moji::Next next)
         -> moji::Async<void> {
-    if (req.get_header("X-Demo-Token") != "example") {
-        res.unauthorized("Missing demo token");
+    if (ctx.request().get_header("X-Demo-Token") != "example") {
+        ctx.response().unauthorized("Missing demo token");
         co_return;
     }
     co_await next();
@@ -57,15 +57,15 @@ This illustrates control flow, not a complete authentication scheme. Middleware 
 ## Pass request-local data
 
 ```cpp
-app.use([](moji::Request& req, moji::Response&, moji::Next next)
+app.use([](moji::Context& ctx, moji::Next next)
         -> moji::Async<void> {
-    req.set_state("source", std::string("middleware"));
+    ctx.request().set_state("source", std::string("middleware"));
     co_await next();
 });
 
-app.get("/", [](const moji::Request& req) {
+app.get("/", [](moji::Context& ctx) {
     return moji::Json{
-        {"source", req.state<std::string>("source").value_or("unknown")}
+        {"source", ctx.request().state<std::string>("source").value_or("unknown")}
     };
 });
 ```

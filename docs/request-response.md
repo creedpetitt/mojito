@@ -20,7 +20,8 @@ Handlers receive references to the current request and response. The session kee
 Header lookup is case-insensitive. `get_header()` alone cannot distinguish a missing header from a present empty one; use `has_header()` if that distinction matters. The setter helpers `set_header` and `add_header` replace the first matching header or append a new header respectively.
 
 ```cpp
-app.get("/search/:category", [](const moji::Request& req) {
+app.get("/search/:category", [](moji::Context& ctx) {
+    const auto& req = ctx.request();
     return moji::Json{
         {"category", std::string(req.param("category"))},
         {"page", req.query_or<int>("page", 1)},
@@ -60,8 +61,8 @@ State lasts for this request only. It is not an application service registry or 
 ## JSON input
 
 ```cpp
-app.post("/users", [](const moji::Request& req) {
-    auto body = req.json();
+app.post("/users", [](moji::Context& ctx) {
+    auto body = ctx.request().json();
     auto name = body["name"].as<std::string>();
     auto age = body.try_get<int>("age").value_or(0);
     return moji::Json{{"name", name}, {"age", age}};
@@ -71,13 +72,13 @@ app.post("/users", [](const moji::Request& req) {
 `Request::json()` parses the body and throws `BadRequest` on invalid JSON. It does not require or validate a particular Content-Type header. To handle parsing explicitly:
 
 ```cpp
-app.post("/checked", [](const moji::Request& req, moji::Response& res) {
-    auto parsed = req.try_json(); // std::expected<Json, ParseError>
+app.post("/checked", [](moji::Context& ctx) {
+    auto parsed = ctx.request().try_json(); // std::expected<Json, ParseError>
     if (!parsed) {
-        res.bad_request(parsed.error().message);
+        ctx.response().bad_request(parsed.error().message);
         return;
     }
-    res.json(*parsed);
+    ctx.response().json(*parsed);
 });
 ```
 
@@ -101,7 +102,7 @@ std::string encoded = data.dump();
 
 Available inspection includes `type()`, `is_null()`, `is_bool()`, `is_number()`, `is_string()`, `is_array()`, `is_object()`, `has(key)`, `size()`, and `empty()`. Size counts object members or array elements; it is zero for other kinds.
 
-Supported `as<T>()` specializations are `bool`, `std::string`, `int`, `unsigned int`, `std::int64_t`, `std::uint64_t`, `double`, and `Json`. Most rejected types/ranges throw `BadRequest`. `try_as<T>()` catches `BadRequest` and returns an empty optional; `try_get<T>(key)` combines lookup and conversion. For scalar types, a missing/null field therefore produces an empty optional. `as<Json>()` preserves any JSON value, including null.
+Supported `as<T>()` types are `bool`, `std::string`, signed/unsigned integer types (such as `int`, `unsigned int`, `std::int64_t`, `std::uint64_t`), `double`, and `Json`. Most rejected types/ranges throw `BadRequest`. `try_as<T>()` catches `BadRequest` and returns an empty optional; `try_get<T>(key)` combines lookup and conversion. For scalar types, a missing/null field therefore produces an empty optional. `as<Json>()` preserves any JSON value, including null.
 
 One current numeric limitation: `as<double>()` expects a JSON floating-point value such as `1.5`. Applying it to an integer such as `1` lets a Boost exception escape, which `try_as<double>()` does not catch. The wrapper does not currently provide general numeric coercion.
 
@@ -110,8 +111,8 @@ Object/array construction uses `Json::object({...})`, `Json::array({...})`, or t
 ## Response construction
 
 ```cpp
-app.post("/created", [](moji::Response& res) {
-    res.created("/users/42")
+app.post("/created", [](moji::Context& ctx) {
+    ctx.response().created("/users/42")
        .header("X-Example", "moji")
        .json({{"id", 42}});
 });
@@ -141,15 +142,15 @@ network writer applies them using Beast's `set()`: repeated names collapse on
 the wire. Separate repeated fields such as multiple Set-Cookie headers are a
 current writer limitation, not something this helper currently guarantees.
 
-`bad_request(message)`, `unauthorized(message)`, `forbidden(message)`, and `not_found(message)` set the corresponding status and a JSON error body. Alternatively, throw the HTTP exception types described in [routing](routing.md).
+`error(code, message)`, `bad_request(message)`, `unauthorized(message)`, `forbidden(message)`, and `not_found(message)` set the corresponding status and a JSON error body (`{"error": "<status text>", "message": "..."}`). Alternatively, throw the HTTP exception types described in [routing](routing.md).
 
 The session applies keep-alive framing and the configured Server header. Calling response methods prepares data; it does not immediately write to the socket. Inspection helpers include `get_status`, `get_body`, `get_headers`, `is_file`, and `get_file_path`. `take_body()` moves out body storage. `build_response()` is a separate string-formatting helper, not the session's Beast-based network writer.
 
 ## Individual files
 
 ```cpp
-app.get("/manual", [](moji::Response& res) {
-    res.header("Content-Type", "application/pdf").file("assets/manual.pdf");
+app.get("/manual", [](moji::Context& ctx) {
+    ctx.response().header("Content-Type", "application/pdf").file("assets/manual.pdf");
 });
 ```
 

@@ -28,7 +28,7 @@ moji::App app{config};
 | `threads(int)` | `threads` | `1` | Workers, including the thread calling `init()`; must be at least 1 |
 | `execution_model(ExecutionModel)` | `execution_model` | `PerWorker` | Per-worker or shared-context execution |
 | `max_body_size(size_t)` | `max_body_size` | `10 * 1024 * 1024` | HTTP request-body limit in bytes |
-| `timeout(std::chrono::seconds)` | `timeout_seconds` | `30s` | Stream deadline set before each read and TLS handshake |
+| `timeout(std::chrono::seconds)` | `timeout_seconds` | `30s` | Stream deadline set before each read, write, and TLS handshake |
 | `shutdown(std::chrono::seconds)` | `shutdown_timeout` | `30s` | Deadline for the normal per-connection TLS closing exchange |
 | `server_name(string_view)` | `server_name` / `std::string` | `"mojito/0.1.0"` | `Server` response header |
 | `expose_client_ip(bool)` | `expose_client_ip` | `false` | Attach socket peer address as `"client_ip"` request state |
@@ -60,7 +60,7 @@ Both models share the same application router, middleware, and captured applicat
 
 ## Timeouts and shutdown
 
-The stream deadline is an I/O deadline, not a preemptive limit on handler CPU time. A blocking handler cannot be interrupted simply because the deadline elapsed. The read deadline is not a separate idle/handler/write configuration; later stream operations use the stream's current deadline.
+The stream deadline is an I/O deadline, not a preemptive limit on handler CPU time. A blocking handler cannot be interrupted simply because the deadline elapsed. The deadline is refreshed before each read, write, and TLS handshake.
 
 `shutdown_timeout` bounds TLS shutdown for a connection that reaches its normal close path. It is **not** an application-wide grace period.
 
@@ -71,9 +71,9 @@ The stream deadline is an I/O deadline, not a preemptive limit on handler CPU ti
 With `expose_client_ip(true)`:
 
 ```cpp
-app.get("/peer", [](const moji::Request& req) {
+app.get("/peer", [](moji::Context& ctx) {
     return moji::Json{
-        {"peer", req.state<std::string>("client_ip").value_or("")}
+        {"peer", ctx.request().state<std::string>("client_ip").value_or("")}
     };
 });
 ```

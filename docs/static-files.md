@@ -8,7 +8,7 @@ and reuses the existing file-response writer over HTTP or HTTPS.
 
 moji::App app;
 app.use(moji::static_files("/assets", "./public"));
-app.get("/api/hello", []() { return moji::Json{{"message", "hello"}}; });
+app.get("/api/hello", [](moji::Context&) { return moji::Json{{"message", "hello"}}; });
 app.init();
 ```
 
@@ -87,10 +87,10 @@ No browser/CDN cache policy is imposed. Add an application policy before this
 middleware if desired:
 
 ```cpp
-app.use([](moji::Request& req, moji::Response& res, moji::Next next)
+app.use([](moji::Context& ctx, moji::Next next)
         -> moji::Async<void> {
-    if (req.path().starts_with("/assets/")) {
-        res.header("Cache-Control", "no-store"); // Example development policy.
+    if (ctx.request().path().starts_with("/assets/")) {
+        ctx.response().header("Cache-Control", "no-store"); // Example development policy.
     }
     co_await next();
 });
